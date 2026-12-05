@@ -8,6 +8,8 @@ import zipfile
 
 from pokerstats.parser import decode_text, parse_tournament_text
 from pokerstats.storage import insert_tournament, log_import_run, open_connection
+from pokerstats.battle import parse_battle_text, insert_battle
+from pokerstats.battle_hands import split_hands, insert_hand
 
 
 @dataclass(slots=True)
@@ -20,6 +22,9 @@ class ImportResult:
     filtered_count: int = 0
     parse_error_count: int = 0
     errors: list[str] = field(default_factory=list)
+    inserted_by_players: dict[int, int] = field(default_factory=dict)
+    hands_inserted_count: int = 0
+    hands_duplicate_count: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -31,6 +36,9 @@ class ImportResult:
             "filtered_count": self.filtered_count,
             "parse_error_count": self.parse_error_count,
             "errors": self.errors,
+            "inserted_by_players": dict(self.inserted_by_players),
+            "hands_inserted_count":self.hands_inserted_count,
+            "hands_duplicate_count":self.hands_duplicate_count,
         }
 
 
@@ -104,14 +112,41 @@ def import_archive_bytes(db_path: Path, archive_name: str, archive_bytes: bytes)
             for entry in txt_entries:
                 try:
                     text = decode_text(archive.read(entry))
-                    record = parse_tournament_text(
-                        text,
-                        source_file=Path(entry.filename).name,
-                        source_archive=archive_name,
-                    )
-                    inserted = insert_tournament(connection, record)
+                    if text.lstrip().startswith("Poker Hand #"):
+                        if 'Mystery Battle Royale' not in text.lstrip().splitlines()[0]:
+                            result.filtered_count += 1
+                            continue
+                        added = duplicates = 0
+                        connection.execute('SAVEPOINT hand_file')
+                        try:
+                            for hand in split_hands(text):
+                                if insert_hand(connection, hand, archive_name, Path(entry.filename).name): added += 1
+                                else: duplicates += 1
+                        except Exception:
+                            connection.execute('ROLLBACK TO hand_file')
+                            raise
+                        finally:
+                            connection.execute('RELEASE hand_file')
+                        result.hands_inserted_count += added
+                        result.hands_duplicate_count += duplicates
+                        continue
+                    if "Mystery Battle Royale" in text.splitlines()[0]:
+                        record = parse_battle_text(text, source_file=Path(entry.filename).name, source_archive=archive_name)
+                        inserted = insert_battle(connection, record)
+                        players = record["players"]
+                    else:
+                        record = parse_tournament_text(
+                            text,
+                            source_file=Path(entry.filename).name,
+                            source_archive=archive_name,
+                        )
+                        inserted = insert_tournament(connection, record)
+                        players = record.players
                     if inserted:
                         result.inserted_count += 1
+                        result.inserted_by_players[players] = (
+                            result.inserted_by_players.get(players, 0) + 1
+                        )
                     else:
                         result.duplicate_count += 1
                 except Exception as error:  # noqa: BLE001

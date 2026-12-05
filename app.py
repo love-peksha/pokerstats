@@ -61,6 +61,8 @@ def print_import_result(archive_path: Path, result: dict[str, object]) -> None:
     print(f"  txt-файлов: {result['total_files']}")
     print(f"  добавлено: {result['inserted_count']}")
     print(f"  дубликатов: {result['duplicate_count']}")
+    if result.get('hands_inserted_count') or result.get('hands_duplicate_count'):
+        print(f"  раздач Battle Royale: {result['hands_inserted_count']}, повторных: {result['hands_duplicate_count']}")
     print(f"  ошибок парсинга: {result['parse_error_count']}")
 
 

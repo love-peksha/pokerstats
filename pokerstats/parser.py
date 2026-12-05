@@ -95,6 +95,9 @@ def parse_tournament_text(
     ).isoformat(sep=" ")
 
     place = int(place_match.group("value"))
+    players = int(players_match.group("value"))
+    if players <= 0 or not 1 <= place <= players:
+        raise ValueError(f"Место {place} недопустимо для турнира на {players} игроков.")
     result_place = int(result_line_match.group("place"))
     if result_place != place:
         raise ValueError(
@@ -105,7 +108,7 @@ def parse_tournament_text(
         tournament_id=title_match.group("tournament_id"),
         tournament_name=title_match.group("tournament_name").strip(),
         buy_in_cents=money_to_cents(buy_in_match.group("value")),
-        players=int(players_match.group("value")),
+        players=players,
         prize_pool_cents=money_to_cents(prize_pool_match.group("value")),
         started_at=started_at,
         place=place,

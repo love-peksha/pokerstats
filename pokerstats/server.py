@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from pokerstats.importer import import_archive_bytes
 from pokerstats.parser import money_to_cents
 from pokerstats.storage import TIME_SLOT_VALUES, TournamentFilters, build_dashboard
+from pokerstats.battle import build_battle_dashboard, update_knockouts
 
 
 def _safe_filename(filename: str) -> str:
@@ -56,8 +57,23 @@ def _normalize_started_at(value: str, *, boundary: str) -> str:
     return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _parse_game(query: str) -> str:
+    params = parse_qs(query, keep_blank_values=True)
+    games = params.get("game", ["spin_gold"])
+    if len(games) != 1 or games[0] not in {"spin_gold", "battle_royale"}:
+        raise ValueError("Нужно выбрать ровно один формат игры.")
+    if games[0] == "battle_royale" and any(key in params for key in ("players", "multiplier", "prize_pool_min", "prize_pool_max")):
+        raise ValueError("Фильтры Spin & Gold не применяются к Battle Royale.")
+    return games[0]
+
+
 def _parse_filters(query: str) -> TournamentFilters:
-    params = parse_qs(query, keep_blank_values=False)
+    params = parse_qs(query, keep_blank_values=True)
+    players_values = params.get("players", ["6"])
+    if len(players_values) != 1 or players_values[0] not in {"3", "6"}:
+        raise ValueError("Нужно выбрать ровно один формат: 3-max или 6-max.")
+    players = int(players_values[0])
+    params = {name: [value for value in values if value] for name, values in params.items()}
     buy_in_values = [money_to_cents(value) for value in params.get("buy_in", []) if value]
     multiplier_values: list[int] = []
     weekday_values: list[int] = []
@@ -107,6 +123,7 @@ def _parse_filters(query: str) -> TournamentFilters:
         started_at_to = _normalize_started_at(params["started_at_to"][0], boundary="end")
 
     return TournamentFilters(
+        players=players,
         buy_in_cents=buy_in_values,
         multipliers=multiplier_values,
         weekdays=weekday_values,
@@ -135,6 +152,8 @@ class PokerStatsHandler(BaseHTTPRequestHandler):
             return self._serve_static("style.css", "text/css; charset=utf-8")
         if parsed.path == "/static/app.js":
             return self._serve_static("app.js", "application/javascript; charset=utf-8")
+        if parsed.path == "/static/battle.js":
+            return self._serve_static("battle.js", "application/javascript; charset=utf-8")
         if parsed.path == "/api/dashboard":
             return self._handle_dashboard(parsed.query)
         if parsed.path == "/favicon.ico":
@@ -147,7 +166,19 @@ class PokerStatsHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlsplit(self.path)
         if parsed.path == "/api/import":
-            return self._handle_import()
+            return self._handle_import(parsed.query)
+        if parsed.path == "/api/battle-royale/knockouts":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("Некорректный размер запроса.")
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Ожидается объект с данными KO.")
+                self._send_json(update_knockouts(self.db_path, payload))
+            except (ValueError, TypeError) as error:
+                self._send_json({"error": str(error)}, status=400)
+            return
 
         self.send_error(404, "Not found")
 
@@ -174,12 +205,13 @@ class PokerStatsHandler(BaseHTTPRequestHandler):
 
     def _handle_dashboard(self, query: str) -> None:
         try:
+            game = _parse_game(query)
             filters = _parse_filters(query)
         except ValueError as error:
             self._send_json({"error": str(error)}, status=400)
             return
 
-        payload = build_dashboard(self.db_path, filters)
+        payload = build_battle_dashboard(self.db_path, filters) if game == "battle_royale" else build_dashboard(self.db_path, filters)
         self._send_json(payload)
 
     def _parse_multipart(self) -> list[dict[str, object]]:
@@ -216,8 +248,10 @@ class PokerStatsHandler(BaseHTTPRequestHandler):
 
         return files
 
-    def _handle_import(self) -> None:
+    def _handle_import(self, query: str) -> None:
         try:
+            game = _parse_game(query)
+            filters = _parse_filters(query)
             files = self._parse_multipart()
         except ValueError as error:
             self._send_json({"error": str(error)}, status=400)
@@ -249,7 +283,7 @@ class PokerStatsHandler(BaseHTTPRequestHandler):
 
         payload = {
             "results": results,
-            "dashboard": build_dashboard(self.db_path, TournamentFilters()),
+            "dashboard": build_battle_dashboard(self.db_path, filters) if game == "battle_royale" else build_dashboard(self.db_path, filters),
         }
         self._send_json(payload)
 

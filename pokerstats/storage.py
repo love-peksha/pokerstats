@@ -19,7 +19,38 @@ EXPECTED_PRIZE_POOL_WEIGHTS_BY_MULTIPLIER = {
     200: 4_000,
     200_000: 20,
 }
-EXPECTED_PLACE_SHARE_PCT = round(100 / 6, 2)
+# User-provided $0.25 Spin & Gold (3 max) payout table, 2026-11-20.
+# Frequencies are per 100 million games and use the total prize-pool multiplier.
+EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_025 = {
+    2: 47_863_850,
+    3: 44_624_100,
+    4: 2_650_000,
+    5: 2_500_000,
+    10: 2_350_000,
+    50: 8_000,
+    100: 4_000,
+    40_000: 50,
+}
+# User-provided $1 Spin & Gold (3 max) payout table, 2026-11-23.
+EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_100 = {
+    2: 47_863_940,
+    3: 44_624_040,
+    4: 2_650_000,
+    5: 2_500_000,
+    10: 2_350_000,
+    50: 8_000,
+    100: 4_000,
+    100_000: 20,
+}
+# User-provided $3 Spin & Gold (3 max) payout table, 2026-11-23.
+# Its multiplier frequencies match the $1 table; keep a separate per-buy-in copy.
+EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_300 = EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_100.copy()
+EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_BY_BUY_IN = {
+    25: EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_025,
+    100: EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_100,
+    300: EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_300,
+}
+SUPPORTED_PLAYERS = (3, 6)
 TIME_SLOT_VALUES = ("night", "morning", "day", "evening")
 MULTIPLIER_SQL_EXPRESSION = """
 CASE
@@ -41,6 +72,7 @@ END
 
 @dataclass(slots=True)
 class TournamentFilters:
+    players: int = 6
     buy_in_cents: list[int] = field(default_factory=list)
     multipliers: list[int] = field(default_factory=list)
     weekdays: list[int] = field(default_factory=list)
@@ -49,6 +81,14 @@ class TournamentFilters:
     prize_pool_max_cents: int | None = None
     started_at_from: str | None = None
     started_at_to: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_players(self.players)
+
+
+def validate_players(players: int) -> None:
+    if type(players) is not int or players not in SUPPORTED_PLAYERS:
+        raise ValueError("Нужно выбрать ровно один формат: 3-max или 6-max.")
 
 
 def copy_filters(
@@ -62,6 +102,7 @@ def copy_filters(
     include_started_at: bool = True,
 ) -> TournamentFilters:
     return TournamentFilters(
+        players=filters.players,
         buy_in_cents=list(filters.buy_in_cents) if include_buy_in else [],
         multipliers=list(filters.multipliers) if include_multipliers else [],
         weekdays=list(filters.weekdays) if include_weekdays else [],
@@ -128,6 +169,9 @@ def ensure_database(db_path: Path) -> None:
             CREATE INDEX IF NOT EXISTS idx_tournaments_started_at
                 ON tournaments (started_at DESC);
 
+            CREATE INDEX IF NOT EXISTS idx_tournaments_players_started_at
+                ON tournaments (players, started_at DESC);
+
             CREATE TABLE IF NOT EXISTS import_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 archive_name TEXT NOT NULL,
@@ -142,6 +186,10 @@ def ensure_database(db_path: Path) -> None:
             );
             """
         )
+
+
+        from pokerstats.battle import ensure_battle_schema
+        ensure_battle_schema(connection)
 
 
 def insert_tournament(connection: sqlite3.Connection, record: TournamentRecord) -> bool:
@@ -223,8 +271,9 @@ def log_import_run(
 
 
 def build_where_clause(filters: TournamentFilters) -> tuple[str, list[object]]:
-    clauses: list[str] = []
-    params: list[object] = []
+    validate_players(filters.players)
+    clauses: list[str] = ["players = ?"]
+    params: list[object] = [filters.players]
 
     if filters.buy_in_cents:
         placeholders = ", ".join("?" for _ in filters.buy_in_cents)
@@ -261,9 +310,6 @@ def build_where_clause(filters: TournamentFilters) -> tuple[str, list[object]]:
     if filters.started_at_to is not None:
         clauses.append("started_at <= ?")
         params.append(filters.started_at_to)
-
-    if not clauses:
-        return "", params
 
     return "WHERE " + " AND ".join(clauses), params
 
@@ -351,6 +397,7 @@ def _fetch_place_distribution(
         params,
     ).fetchall()
     distribution: list[dict[str, float | int]] = []
+    expected_percentage = round(100 / filters.players, 2)
     for row in rows:
         count = int(row["count"])
         percentage = round((count / total_tournaments) * 100, 2) if total_tournaments else 0.0
@@ -359,8 +406,8 @@ def _fetch_place_distribution(
                 "place": int(row["place"]),
                 "count": count,
                 "percentage": percentage,
-                "expected_percentage": EXPECTED_PLACE_SHARE_PCT,
-                "delta_percentage_points": round(percentage - EXPECTED_PLACE_SHARE_PCT, 2),
+                "expected_percentage": expected_percentage,
+                "delta_percentage_points": round(percentage - expected_percentage, 2),
             }
         )
     return distribution
@@ -418,6 +465,7 @@ def _fetch_recent_tournaments(
         SELECT
             tournament_id,
             tournament_name,
+            players,
             buy_in_cents,
             total_prize_pool_cents,
             started_at,
@@ -434,6 +482,7 @@ def _fetch_recent_tournaments(
         {
             "tournament_id": row["tournament_id"],
             "tournament_name": row["tournament_name"],
+            "players": int(row["players"]),
             "buy_in_cents": int(row["buy_in_cents"]),
             "prize_pool_cents": int(row["total_prize_pool_cents"]),
             "started_at": row["started_at"],
@@ -475,6 +524,14 @@ def _fetch_prize_pool_frequency_by_buy_in(
 
     groups: list[dict[str, object]] = []
     for buy_in_cents, group_rows in grouped_rows.items():
+        if filters.players == 6:
+            expected_weights_by_multiplier = EXPECTED_PRIZE_POOL_WEIGHTS_BY_MULTIPLIER
+        elif filters.players == 3:
+            expected_weights_by_multiplier = EXPECTED_PRIZE_POOL_WEIGHTS_3_MAX_BY_BUY_IN.get(
+                buy_in_cents, {}
+            )
+        else:
+            expected_weights_by_multiplier = {}
         total_tournaments = sum(item["count"] for item in group_rows)
         expected_weights: list[int | None] = []
         for item in group_rows:
@@ -485,7 +542,7 @@ def _fetch_prize_pool_frequency_by_buy_in(
                 else None
             )
             expected_weights.append(
-                EXPECTED_PRIZE_POOL_WEIGHTS_BY_MULTIPLIER.get(multiplier)
+                expected_weights_by_multiplier.get(multiplier)
                 if multiplier is not None
                 else None
             )
@@ -717,9 +774,9 @@ def _fetch_filter_options(
     }
 
 
-def fetch_filter_options(db_path: Path) -> dict[str, object]:
+def fetch_filter_options(db_path: Path, players: int = 6) -> dict[str, object]:
     with open_connection(db_path) as connection:
-        return _fetch_filter_options(connection, TournamentFilters())
+        return _fetch_filter_options(connection, TournamentFilters(players=players))
 
 
 def build_dashboard(db_path: Path, filters: TournamentFilters) -> dict[str, object]:
@@ -727,6 +784,7 @@ def build_dashboard(db_path: Path, filters: TournamentFilters) -> dict[str, obje
         summary = _fetch_summary(connection, filters)
         total_tournaments = int(summary["total_tournaments"])
         return {
+            "players": filters.players,
             "summary": summary,
             "distribution": _fetch_place_distribution(connection, filters, total_tournaments),
             "buy_in_breakdown": _fetch_breakdown(

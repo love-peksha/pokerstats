@@ -4,220 +4,244 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Poker History Stats</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("poker-history-theme");
+          if (t === "dark") document.documentElement.setAttribute("data-theme", "dark");
+        } catch (e) {}
+      })();
+    </script>
     <link rel="stylesheet" href="/static/style.css">
   </head>
   <body>
-    <div class="page-shell">
-      <div class="ambient ambient-one"></div>
-      <div class="ambient ambient-two"></div>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <button
+            id="toggle-filters"
+            class="icon-pill-button"
+            type="button"
+            aria-label="Фильтры"
+            aria-expanded="true"
+            aria-controls="filters-sidebar"
+            title="Показать или скрыть фильтры"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 5h14M6 10h8M8.5 15h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span class="btn-label">Фильтры</span>
+            <span id="filter-count-badge" class="count-badge" hidden>0</span>
+          </button>
 
-      <header class="hero panel panel-hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Локальная статистика турниров</p>
-          <h1>История спинов в одном сильном рабочем дашборде</h1>
-          <p class="hero-text">
-            Загружайте ZIP-архивы, копите общую базу и сразу смотрите, как меняются ваши места,
-            призпулы, ROI и итоговая прибыль с учётом рейкбека.
-          </p>
-          <div class="hero-badges">
-            <span>Импорт ZIP в пару кликов</span>
-            <span>Фильтры по бай-ину, времени и множителю</span>
-            <span>Локальная SQLite-база без внешних сервисов</span>
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2.5C8.9 6.6 4.5 9.8 4.5 13.7a4.3 4.3 0 0 0 6.5 3.7c-.2 1.6-.9 3.1-2.2 4.1h6.4c-1.3-1-2-2.5-2.2-4.1a4.3 4.3 0 0 0 6.5-3.7c0-3.9-4.4-7.1-7.5-11.2Z"/>
+              </svg>
+            </span>
+            <span class="brand-title">Poker History</span>
           </div>
         </div>
 
-        <div class="hero-side">
-          <form id="upload-form" class="upload-card">
-            <p class="upload-kicker">Обновить базу</p>
-            <label class="upload-label" for="archive-input">Добавить новые архивы</label>
-            <input id="archive-input" name="archives" type="file" accept=".zip" multiple>
-            <button type="submit">Импортировать</button>
-            <p class="upload-hint">После импорта турниры сразу появляются в общей статистике.</p>
-            <div id="upload-status" class="status"></div>
-          </form>
+        <fieldset class="format-switch" aria-label="Формат турниров">
+          <legend class="visually-hidden">Формат турниров</legend>
+          <label>
+            <input type="radio" name="tournament-format" value="6" checked>
+            <span>6-max</span>
+          </label>
+          <label>
+            <input type="radio" name="tournament-format" value="3">
+            <span>3-max</span>
+          </label>
+          <label>
+            <input type="radio" name="tournament-format" value="18">
+            <span>Battle Royale</span>
+          </label>
+        </fieldset>
 
-          <section class="hero-note">
-            <p class="hero-note-kicker">Что внутри</p>
-            <div class="hero-note-list">
-              <article>
-                <strong>Чистая сводка</strong>
-                <span>Ключевые метрики вынесены наверх и читаются без поиска по экрану.</span>
-              </article>
-              <article>
-                <strong>Контроль рейкбека</strong>
-                <span>Профит пересчитывается сразу при смене multiplier и курса gems.</span>
-              </article>
-              <article>
-                <strong>Локально и быстро</strong>
-                <span>Все данные остаются на вашей машине и открываются без лишней магии.</span>
-              </article>
+        <div class="topbar-right">
+          <span id="data-range-label" class="range-pill"></span>
+
+          <div class="import-anchor">
+            <button
+              id="toggle-import"
+              class="primary-button topbar-import-btn"
+              type="button"
+              aria-label="Импорт ZIP"
+              aria-expanded="false"
+              aria-controls="import-popover"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13.5v1.5a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Импорт ZIP</span>
+            </button>
+
+            <div id="import-popover" class="import-popover" hidden>
+              <div class="import-popover-head">
+                <strong>Импорт архивов GG Poker</strong>
+                <button id="close-import" class="icon-close-btn" type="button" aria-label="Закрыть">×</button>
+              </div>
+              <form id="upload-form" class="upload-form">
+                <label class="file-picker" id="file-dropzone" for="archive-input">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M12 15V5m0 0L8 9m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <strong id="file-label">Выберите или перетащите ZIP</strong>
+                  <span class="file-picker-hint">6-max, 3-max, Battle Royale и раздачи</span>
+                  <input id="archive-input" name="archives" type="file" accept=".zip" multiple>
+                </label>
+                <div class="upload-actions">
+                  <button class="primary-button upload-submit" type="submit">Загрузить</button>
+                </div>
+                <p id="upload-status" class="status" role="status" aria-live="polite"></p>
+              </form>
             </div>
-          </section>
+          </div>
+
+          <button
+            id="theme-toggle"
+            class="icon-button"
+            type="button"
+            aria-label="Переключить тему"
+            title="Светлая / тёмная тема"
+          >
+            <svg class="icon-sun" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.5" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16.2 12.6A6.8 6.8 0 0 1 7.4 3.8a6.8 6.8 0 1 0 8.8 8.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+          </button>
         </div>
-      </header>
+      </div>
+    </header>
 
-      <main class="dashboard-layout">
-        <aside class="control-rail">
+    <div class="app-shell">
+      <main class="dashboard-grid" id="dashboard-grid">
+        <aside class="sidebar" id="filters-sidebar" aria-label="Фильтры">
           <section class="panel filters-panel">
-            <div class="panel-heading panel-heading-stack">
-              <div>
-                <p class="section-kicker">Control Deck</p>
-                <h2>Фильтры и рейкбек</h2>
-                <p class="caption">Соберите нужный срез и сразу смотрите, как меняются цифры справа.</p>
-              </div>
-              <button id="reset-filters" class="secondary" type="button">Сбросить</button>
+            <div class="filters-head">
+              <h2>Фильтры</h2>
+              <button id="reset-filters" class="text-button" type="button">Сбросить</button>
             </div>
 
-            <div class="filters-grid">
-              <div class="filter-block">
-                <span class="filter-label">Бай-ин</span>
+            <div class="filter-stack">
+              <section class="filter-group" aria-labelledby="buyin-filter-title">
+                <h3 id="buyin-filter-title">Бай-ин</h3>
                 <div id="buyin-options" class="chip-grid"></div>
-              </div>
+              </section>
 
-              <div class="filter-block">
-                <span class="filter-label">Множитель</span>
+              <section class="filter-group" id="multiplier-filter-group" aria-labelledby="multiplier-filter-title">
+                <h3 id="multiplier-filter-title">Множитель</h3>
                 <div id="multiplier-options" class="chip-grid"></div>
-              </div>
+              </section>
 
-              <div class="filter-block filter-block-rakeback">
-                <span class="filter-label">Рейкбек</span>
+              <section class="filter-group" aria-labelledby="date-filter-title">
+                <h3 id="date-filter-title">Период</h3>
+                <div class="date-grid">
+                  <label>
+                    <span>От</span>
+                    <input id="started-at-from" type="datetime-local">
+                  </label>
+                  <label>
+                    <span>До</span>
+                    <input id="started-at-to" type="datetime-local">
+                  </label>
+                </div>
+              </section>
+
+              <section class="filter-group" aria-labelledby="weekday-filter-title">
+                <h3 id="weekday-filter-title">Дни недели</h3>
+                <div id="weekday-options" class="chip-grid weekday-grid"></div>
+              </section>
+
+              <section class="filter-group" aria-labelledby="time-filter-title">
+                <h3 id="time-filter-title">Время суток</h3>
+                <div id="time-slot-options" class="chip-grid timeslot-grid"></div>
+              </section>
+
+              <section class="filter-group" aria-labelledby="rakeback-filter-title">
+                <div class="filter-group-head">
+                  <h3 id="rakeback-filter-title">Рейкбек</h3>
+                  <span id="rakeback-rate-badge" class="pill-tag">15% рейка</span>
+                </div>
                 <div class="slider-stack">
                   <label class="slider-field">
-                    <div class="slider-head">
-                      <span>Multiplier в программе</span>
-                      <strong id="rakeback-multiplier-value">1.5x</strong>
-                    </div>
-                    <input
-                      id="rakeback-multiplier"
-                      type="range"
-                      min="0"
-                      max="7"
-                      step="1"
-                      value="0"
-                    >
-                    <div class="slider-extremes">
-                      <span>1.5x</span>
-                      <span>5x</span>
-                    </div>
+                    <span class="slider-label">
+                      <span>Множитель</span>
+                      <strong id="rakeback-multiplier-value">1,5x</strong>
+                    </span>
+                    <input id="rakeback-multiplier" type="range" min="0" max="7" step="1" value="0">
                   </label>
 
                   <label class="slider-field">
-                    <div class="slider-head">
-                      <span>Курс обмена gems</span>
-                      <strong id="gems-per-dollar-value">1000 gems / $1</strong>
-                    </div>
-                    <input
-                      id="gems-per-dollar"
-                      type="range"
-                      min="0"
-                      max="11"
-                      step="1"
-                      value="0"
-                    >
-                    <div class="slider-extremes">
-                      <span>1000</span>
-                      <span>650</span>
-                    </div>
+                    <span class="slider-label">
+                      <span>Курс Gems</span>
+                      <strong id="gems-per-dollar-value">1 000 / $1</strong>
+                    </span>
+                    <input id="gems-per-dollar" type="range" min="0" max="11" step="1" value="0">
                   </label>
                 </div>
-                <p class="rakeback-note">Расчёт идёт от заявленного рейка 7%.</p>
-              </div>
-
-              <div class="filter-block filter-block-date">
-                <span class="filter-label">Дата и время</span>
-                <div class="date-filter-layout">
-                  <div class="date-filter-section">
-                    <span class="subfilter-label">Период</span>
-                    <div class="range-grid date-range-grid">
-                      <label>
-                        <span>От</span>
-                        <input id="started-at-from" type="datetime-local">
-                      </label>
-                      <label>
-                        <span>До</span>
-                        <input id="started-at-to" type="datetime-local">
-                      </label>
-                    </div>
-                  </div>
-
-                  <div class="date-filter-section">
-                    <span class="subfilter-label">Дни недели</span>
-                    <div id="weekday-options" class="chip-grid weekday-grid"></div>
-                  </div>
-
-                  <div class="date-filter-section">
-                    <span class="subfilter-label">Время суток</span>
-                    <div id="time-slot-options" class="chip-grid time-slot-grid"></div>
-                  </div>
-                </div>
-              </div>
+              </section>
             </div>
           </section>
         </aside>
 
-        <section class="content-column">
-          <section class="section-intro">
-            <div>
-              <p class="section-kicker">Overview</p>
-              <h2>Ключевые метрики по текущему срезу</h2>
-            </div>
-            <p class="section-copy">
-              Важные цифры собраны первыми: база, ран, прибыль, ROI и рейкбек без ручного пересчёта.
-            </p>
+        <section class="workspace" aria-live="polite">
+          <div id="active-filters" class="active-filters" hidden></div>
+
+          <section class="summary-section" id="summary-grid" aria-busy="true"></section>
+
+          <div id="battle-panels" hidden></div>
+
+          <section class="insight-grid" id="spin-insight-grid">
+            <section class="panel" aria-labelledby="distribution-title">
+              <div class="panel-heading">
+                <h2 id="distribution-title">Распределение мест</h2>
+                <span id="distribution-caption" class="panel-meta"></span>
+              </div>
+              <div id="distribution-table"></div>
+            </section>
+
+            <section class="panel" aria-labelledby="finance-title">
+              <div class="panel-heading">
+                <h2 id="finance-title">Финансы</h2>
+              </div>
+              <div id="finance-ledger" class="finance-ledger"></div>
+            </section>
           </section>
 
-          <section class="summary-grid" id="summary-grid"></section>
-
-          <section class="panel">
+          <section class="panel" id="frequency-panel" aria-labelledby="frequency-title">
             <div class="panel-heading">
-              <div>
-                <p class="section-kicker">Places</p>
-                <h2>Распределение мест</h2>
-              </div>
-              <p id="distribution-caption" class="caption"></p>
-            </div>
-            <div id="distribution-table" class="distribution-table"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-heading">
-              <div>
-                <p class="section-kicker">Prize Pools</p>
-                <h2>Частота призпула по бай-ину</h2>
-              </div>
-              <p class="caption">Проценты считаются внутри каждого бай-ина, отметка на шкале показывает ожидание.</p>
+              <h2 id="frequency-title">Частота призпулов</h2>
+              <span id="frequency-caption" class="panel-meta"></span>
             </div>
             <div id="prize-pool-frequency"></div>
           </section>
 
-          <section class="double-grid">
-            <section class="panel">
+          <section class="split-grid" id="spin-split-grid">
+            <section class="panel" aria-labelledby="buyin-breakdown-title">
               <div class="panel-heading">
-                <div>
-                  <p class="section-kicker">Breakdown</p>
-                  <h2>По бай-инам</h2>
-                </div>
+                <h2 id="buyin-breakdown-title">По бай-инам</h2>
               </div>
               <div id="buyin-breakdown"></div>
             </section>
 
-            <section class="panel">
+            <section class="panel" aria-labelledby="prize-breakdown-title">
               <div class="panel-heading">
-                <div>
-                  <p class="section-kicker">Breakdown</p>
-                  <h2>По призовому фонду</h2>
-                </div>
+                <h2 id="prize-breakdown-title">По призпулу</h2>
               </div>
               <div id="prize-breakdown"></div>
             </section>
           </section>
 
-          <section class="panel">
+          <section class="panel" id="recent-panel" aria-labelledby="recent-title">
             <div class="panel-heading">
-              <div>
-                <p class="section-kicker">Recent</p>
-                <h2>Последние турниры</h2>
-              </div>
+              <h2 id="recent-title">Последние турниры</h2>
+              <span id="recent-caption" class="panel-meta"></span>
             </div>
             <div id="recent-table"></div>
           </section>
@@ -227,10 +251,12 @@
 
     <template id="empty-state-template">
       <div class="empty-state">
-        <p>По текущим фильтрам турниры не найдены.</p>
+        <strong>Нет данных</strong>
+        <span>Измените фильтры или загрузите ZIP-архив.</span>
       </div>
     </template>
 
+    <script src="/static/battle.js" defer></script>
     <script src="/static/app.js" defer></script>
   </body>
 </html>
